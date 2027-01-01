@@ -298,6 +298,7 @@ def _keyboard_prompt(title, text, password, current):
 
 # --- On-screen grid keyboard (D-pad/arrow keys + Enter) --------------------
 KEY_ABC = [
+    ["http://", "https://"],
     list("1234567890"),
     list("qwertyuiop"),
     list("asdfghjkl-"),
@@ -488,6 +489,8 @@ def virtual_keyboard(headline, password=False, initial=""):
                         shift = False
                     else:
                         value += tok
+                elif tok in ("http://", "https://"):
+                    value += tok
                 elif tok == "SHIFT":
                     shift = not shift
                 elif tok == "SPACE":

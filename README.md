@@ -87,7 +87,8 @@ All app files and state live on the GAMES partition so AmberELEC updates do not 
 1. Boot the handheld, connect Wi-Fi, open **Tools → RomM Library Sync**.
 2. On the connection menu set **server URL**, **username** and **password** (each opens
    the on-screen grid keyboard: D-pad = move, A/Enter = select key, B/Esc = cancel;
-   SHIFT = capitals for the next letter, SYM = symbols page, SPACE/DEL/OK keys), then
+   SHIFT = capitals for the next letter, SYM = symbols page, SPACE/DEL/OK keys; the top
+   row has `http://` and `https://` shortcuts), then
    choose **Connect**. A progress bar runs while connecting; nothing is saved to the card.
 3. Pick **★ Favourites** or a collection.
 5. On the checklist, game names show `[system]`, size (if not installed) and `(installed)`.

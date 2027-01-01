@@ -41,18 +41,23 @@ def run_keys(keys):
 
 
 def main():
-    # Cursor starts on '1'. Down, down -> row "asdfghjkl-"; right x5 -> 'h';
+    # Row 0 is the URL row; cursor starts on "http://". Right -> "https://".
+    # Down x5 -> action row col1 (SPACE), right x3 -> OK, Enter accepts.
+    keys = [b"\x1b[C", b"\r"] + [b"\x1b[B"] * 5 + [b"\x1b[C"] * 3 + [b"\r"]
+    assert "RESULT='https://'" in run_keys(keys), run_keys(keys)
+
+    # From "http://" (row 0 col 0): Down x3 -> row "asdfghjkl-" col0; right x5 -> 'h';
     # Enter adds 'h'. Down x2 -> action row col 5 (ESC); left -> OK; Enter accepts.
-    keys = [b"\x1b[B"] * 2 + [b"\x1b[C"] * 5 + [b"\r"] + [b"\x1b[B"] * 2 + [b"\x1b[D", b"\r"]
+    keys = [b"\x1b[B"] * 3 + [b"\x1b[C"] * 5 + [b"\r"] + [b"\x1b[B"] * 2 + [b"\x1b[D", b"\r"]
     assert "RESULT='h'" in run_keys(keys), run_keys(keys)
 
     # Esc cancels.
     assert "RESULT=None" in run_keys([b"\x1b"])
 
     # Direct typing (USB/desktop keyboard), backspace, then OK via arrows:
-    # type 'a', 'b', backspace, 'z' -> "az"; down x4 -> action row col0 (SHIFT),
+    # type 'a', 'b', backspace, 'z' -> "az"; down x5 -> action row col0 (SHIFT),
     # right x4 -> OK, Enter.
-    keys = [b"a", b"b", b"\x7f", b"z"] + [b"\x1b[B"] * 4 + [b"\x1b[C"] * 4 + [b"\r"]
+    keys = [b"a", b"b", b"\x7f", b"z"] + [b"\x1b[B"] * 5 + [b"\x1b[C"] * 4 + [b"\r"]
     assert "RESULT='az'" in run_keys(keys), run_keys(keys)
 
     print("KEYBOARD OK")
