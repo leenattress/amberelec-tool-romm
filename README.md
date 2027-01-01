@@ -37,9 +37,10 @@ handheld, tick the games you want, and it downloads only those within free space
 - If HTTPS certificate verification fails (e.g. a LAN instance with a self-signed cert),
   the request retries once without verification. Prefer a proper certificate where possible.
 
-Because AmberELEC has no on-screen keyboard helper, the connection screen and its URL /
-username / password fields use a `dialog` on-screen character picker (or choose "Type with
-USB keyboard" if one is attached).
+Because AmberELEC has no on-screen keyboard helper, the URL / username / password fields
+open a small full-screen grid keyboard drawn on the console: move with the D-pad/arrows,
+select with A/Enter, B/Esc cancels, and SHIFT / SYM pages cover capitals, digits and
+symbols. A real keyboard can also type directly.
 
 ## Requirements
 
@@ -84,10 +85,10 @@ All app files and state live on the GAMES partition so AmberELEC updates do not 
 ## Usage
 
 1. Boot the handheld, connect Wi-Fi, open **Tools → RomM Library Sync**.
-2. On the connection menu set **server URL**, **username** and **password** (each with
-   the on-screen picker: D-pad to move, A = select, B = back; X = space, Y = tab,
-   L1/R1 = page up/down), then choose **Connect**. A progress bar runs while connecting;
-   nothing is saved to the card.
+2. On the connection menu set **server URL**, **username** and **password** (each opens
+   the on-screen grid keyboard: D-pad = move, A/Enter = select key, B/Esc = cancel;
+   SHIFT = capitals for the next letter, SYM = symbols page, SPACE/DEL/OK keys), then
+   choose **Connect**. A progress bar runs while connecting; nothing is saved to the card.
 3. Pick **★ Favourites** or a collection.
 5. On the checklist, game names show `[system]`, size (if not installed) and `(installed)`.
    Tick/untick games; X toggles. If the selection exceeds free space, the tool asks you to
@@ -131,10 +132,11 @@ STORAGE (/storage)
   which Python reads back).
 - `connection_screen()` is the main menu: Set server URL / Set username / Set password /
   Connect / Exit, showing the current values. All three values are in RAM only.
-- `prompt_text()` implements an on-screen character picker in `dialog --menu`: choose a
-  character class (lowercase/uppercase/digits/symbols), then pick characters; Done attaches
-  the string. A "Type with USB keyboard" item offers `dialog --inputbox/--passwordbox` for
-  keyboards (OTG).
+- `virtual_keyboard()` draws a compact grid keyboard directly on `/dev/console` with ANSI
+  escapes, reads raw keys (including arrow escape sequences from `gptokeyb`), and handles
+  navigation, SHIFT/SYM pages, SPACE/DEL/OK/ESC and direct printable-character input.
+  With `ROMM_SYNC_KEYBOARD_FIRST=1` (desktop testing) `prompt_text()` instead uses a normal
+  `dialog --inputbox/--passwordbox` so you can just type.
 - `run_with_progress()` runs network work in a worker thread while a pulsing `dialog --gauge`
   keeps the UI alive (connect, loading collections, loading a collection, install/artwork);
   downloads use a real percentage gauge, with up to 3 attempts on transient errors.
@@ -176,6 +178,7 @@ state persistence and mirror removal:
 
 ```bash
 python3 tests/test_romm_sync.py
+python3 tests/test_keyboard.py   # PTY test for the on-screen grid keyboard
 ```
 
 For desktop testing, `ROMM_SYNC_CONSOLE=/dev/tty` makes the UI use the current terminal,

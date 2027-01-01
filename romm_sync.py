@@ -10,6 +10,7 @@ import base64
 import io
 import json
 import os
+import termios
 import shlex
 import shutil
 import ssl
@@ -281,13 +282,6 @@ def checklist(title, text, items, menu_height=10):
         return out.split()
 
 
-OSK_SETS = [
-    ("abc", "Lowercase a-z", "abcdefghijklmnopqrstuvwxyz"),
-    ("ABC", "Uppercase A-Z", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-    ("123", "Digits 0-9", "0123456789"),
-    ("sym", "Symbols", " _-.:/@!$%^&*()+={}[];'\"<>?,~#\\|"),
-]
-
 
 def _keyboard_prompt(title, text, password, current):
     args = ["--title", title]
@@ -302,9 +296,235 @@ def _keyboard_prompt(title, text, password, current):
     return out.rstrip("\n")
 
 
+# --- On-screen grid keyboard (D-pad/arrow keys + Enter) --------------------
+KEY_ABC = [
+    list("1234567890"),
+    list("qwertyuiop"),
+    list("asdfghjkl-"),
+    list("zxcvbnm._/"),
+    ["SHIFT", "SPACE", "DEL", "SYM", "OK", "ESC"],
+]
+KEY_SYM = [
+    list("!@#$%^&*()"),
+    list("-=+[]{};:'\""),
+    list(",./<>?\\|`~"),
+    list("_ :".replace(" ", "")),
+    ["SPACE", "DEL", "ABC", "OK", "ESC"],
+]
+KEY_LABELS = {
+    "SHIFT": "SHIFT", "SPACE": "SPACE", "DEL": "DEL", "SYM": "SYM",
+    "ABC": "ABC", "OK": "OK", "ESC": "ESC",
+}
+
+
+def _console_size(fd):
+    try:
+        import fcntl
+        import struct
+        data = fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8)
+        rows, cols, _, _ = struct.unpack("HHHH", data)
+        if rows > 0 and cols > 0:
+            return cols, rows
+    except Exception:
+        pass
+    try:
+        sz = os.get_terminal_size(fd)
+        return sz.columns, sz.lines
+    except Exception:
+        return 80, 24
+
+
+def _read_key(fd):
+    """Read one key from the console fd. Returns ('UP'|'DOWN'|'LEFT'|'RIGHT'|
+    'ENTER'|'ESC'|'BACKSPACE'|'CHAR', value) or None."""
+    import select
+    b = os.read(fd, 1)
+    if not b:
+        return None
+    if b == b"\x1b":
+        seq = b""
+        while True:
+            r, _, _ = select.select([fd], [], [], 0.06)
+            if not r:
+                break
+            c = os.read(fd, 1)
+            seq += c
+            if c.isalpha() or c == b"~":
+                break
+        if seq in (b"[A", b"OA"):
+            return ("UP", None)
+        if seq in (b"[B", b"OB"):
+            return ("DOWN", None)
+        if seq in (b"[C", b"OC"):
+            return ("RIGHT", None)
+        if seq in (b"[D", b"OD"):
+            return ("LEFT", None)
+        if seq in (b"[H", b"OH", b"[1~"):
+            return ("UP", None)
+        if seq in (b"[F", b"OF", b"[4~"):
+            return ("DOWN", None)
+        return ("ESC", None)
+    if b in (b"\r", b"\n"):
+        return ("ENTER", None)
+    if b in (b"\x7f", b"\x08"):
+        return ("BACKSPACE", None)
+    if b in (b"\t",):
+        return None
+    try:
+        ch = b.decode("utf-8", "ignore")
+    except Exception:
+        ch = ""
+    if ch and ch.isprintable():
+        return ("CHAR", ch)
+    return None
+
+
+def virtual_keyboard(headline, password=False, initial=""):
+    """Full-screen on-screen keyboard drawn directly on the console.
+    Navigate with arrow keys / D-pad, select with Enter (A), cancel with Esc (B).
+    Printable characters typed on a real keyboard are also accepted.
+    Returns the entered string, or None if cancelled."""
+    value = initial or ""
+    page = "abc"
+    shift = False
+    sel_r = 0
+    sel_c = 0
+    try:
+        fd = os.open(CONSOLE, os.O_RDWR)
+    except OSError:
+        return _keyboard_prompt(APP_NAME, headline, password, value)
+    old_attr = None
+    try:
+        old_attr = termios.tcgetattr(fd)
+        new_attr = termios.tcgetattr(fd)
+        new_attr[3] &= ~(termios.ECHO | termios.ICANON)
+        new_attr[6][termios.VMIN] = 1
+        new_attr[6][termios.VTIME] = 0
+        termios.tcsetattr(fd, termios.TCSANOW, new_attr)
+
+        def layout():
+            return KEY_SYM if page == "sym" else KEY_ABC
+
+        def label_for(tok):
+            if len(tok) == 1:
+                if page == "abc" and shift and tok.isalpha():
+                    return tok.upper()
+                return tok
+            return KEY_LABELS.get(tok, tok)
+
+        def draw():
+            cols, rows = _console_size(fd)
+            lines = []
+            title = f"{APP_NAME} - {headline}"
+            if len(title) > cols - 2:
+                title = title[: cols - 3] + "..."
+            lines.append("\x1b[1;33m" + title.center(cols) + "\x1b[0m")
+            shown = ("*" * len(value)) if password else value
+            maxv = max(10, cols - 12)
+            if len(shown) > maxv:
+                shown = "..." + shown[-(maxv - 3):]
+            if not shown:
+                shown = "(empty)"
+            lines.append(("Value: " + shown).ljust(cols)[:cols])
+            lines.append("")
+            grid = layout()
+            for r, row in enumerate(grid):
+                labels = [label_for(t) for t in row]
+                cell_w = max(len(l) for l in labels) + 2
+                cells = []
+                for c, lab in enumerate(labels):
+                    cell = " " + lab.center(cell_w - 1)
+                    if r == sel_r and c == sel_c:
+                        cell = "\x1b[1;30;43m" + cell + "\x1b[0m"
+                    else:
+                        cell = "\x1b[1;37;44m" + cell + "\x1b[0m"
+                    cells.append(cell)
+                rowstr = " ".join(cells)
+                pad = max(0, (cols - (len(rowstr) - 9 * len(row))) // 2)
+                lines.append(" " * pad + rowstr)
+            lines.append("")
+            mode = "SYM" if page == "sym" else ("ABC" if shift else "abc")
+            hint1 = f"Mode: {mode}   Space = add a space"
+            hint2 = "Arrows: move   Enter/A: select   Esc/B: cancel"
+            lines.append("\x1b[2m" + hint1.center(cols)[:cols] + "\x1b[0m")
+            lines.append("\x1b[2m" + hint2.center(cols)[:cols] + "\x1b[0m")
+            start = max(0, (rows - len(lines)) // 2)
+            out = "\x1b[2J\x1b[H\x1b[?25l" + ("\n" * start) + "\n".join(lines) + "\x1b[0m"
+            os.write(fd, out.encode("utf-8", "replace"))
+
+        while True:
+            grid = layout()
+            # keep cursor valid if layout changed
+            sel_r = max(0, min(sel_r, len(grid) - 1))
+            sel_c = max(0, min(sel_c, len(grid[sel_r]) - 1))
+            draw()
+            key = _read_key(fd)
+            if key is None:
+                continue
+            kind, val = key
+            if kind == "UP":
+                sel_r = (sel_r - 1) % len(grid)
+                sel_c = min(sel_c, len(grid[sel_r]) - 1)
+            elif kind == "DOWN":
+                sel_r = (sel_r + 1) % len(grid)
+                sel_c = min(sel_c, len(grid[sel_r]) - 1)
+            elif kind == "LEFT":
+                row = grid[sel_r]
+                sel_c = (sel_c - 1) % len(row)
+            elif kind == "RIGHT":
+                row = grid[sel_r]
+                sel_c = (sel_c + 1) % len(row)
+            elif kind == "BACKSPACE":
+                value = value[:-1]
+            elif kind == "ESC":
+                return None
+            elif kind == "CHAR":
+                value += val
+            elif kind == "ENTER":
+                tok = grid[sel_r][sel_c]
+                if len(tok) == 1:
+                    if shift and tok.isalpha():
+                        value += tok.upper()
+                        shift = False
+                    else:
+                        value += tok
+                elif tok == "SHIFT":
+                    shift = not shift
+                elif tok == "SPACE":
+                    value += " "
+                elif tok == "DEL":
+                    value = value[:-1]
+                elif tok == "SYM":
+                    page = "sym"
+                    sel_r = 0
+                    sel_c = 0
+                elif tok == "ABC":
+                    page = "abc"
+                    sel_r = 0
+                    sel_c = 0
+                elif tok == "OK":
+                    return value
+                elif tok == "ESC":
+                    return None
+    finally:
+        try:
+            os.write(fd, b"\x1b[0m\x1b[?25h\x1b[2J\x1b[H")
+        except OSError:
+            pass
+        if old_attr is not None:
+            try:
+                termios.tcsetattr(fd, termios.TCSANOW, old_attr)
+            except Exception:
+                pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
 def prompt_text(title, text, password=False, initial=""):
-    """Prompt for a string. Uses an on-screen character picker (controller only),
-    with an option to use a USB keyboard if one is attached. Returns str or None."""
+    """Prompt for a string. On a desktop terminal with ROMM_SYNC_KEYBOARD_FIRST=1
+    uses a normal input box; otherwise draws the on-screen grid keyboard."""
     value = initial or ""
     if KEYBOARD_FIRST:
         while True:
@@ -313,65 +533,7 @@ def prompt_text(title, text, password=False, initial=""):
                 return None
             if new.strip() or not password:
                 return new
-    last_char = {"abc": "a", "ABC": "A", "123": "0", "sym": " "}
-    while True:
-        shown = "*" * len(value) if password else value
-        label = f"{text}\n\nCurrent: {shown if shown else '(empty)'}"
-        items = [
-            ("done", "Done - use this value"),
-            ("kb", "Type with USB keyboard"),
-            ("back", "Backspace"),
-            ("clear", "Clear"),
-            ("abc", "Add lowercase a-z"),
-            ("ABC", "Add uppercase A-Z"),
-            ("123", "Add digits 0-9"),
-            ("sym", "Add symbols"),
-            ("cancel", "Cancel"),
-        ]
-        choice = menu(title, label, items, menu_height=9)
-        if choice is None or choice == "cancel":
-            return None
-        if choice == "done":
-            return value
-        if choice == "kb":
-            new = _keyboard_prompt(title, text, password, value)
-            if new is not None:
-                return new
-            continue
-        if choice == "back":
-            value = value[:-1]
-            continue
-        if choice == "clear":
-            value = ""
-            continue
-        if choice in ("abc", "ABC", "123", "sym"):
-            chars = dict((k, s) for k, _, s in OSK_SETS)[choice]
-            # Character picker grid: Done first, then characters.
-            while True:
-                citems = [("__done", "Done")]
-                for ch in chars:
-                    if ch == " ":
-                        citems.append(("__space", "space"))
-                    else:
-                        citems.append((ch, ch))
-                tag = menu(
-                    title,
-                    f"{text}\n\nCurrent: {'*' * len(value) if password else (value or '(empty)')}",
-                    citems,
-                    menu_height=12,
-                    default_item=last_char.get(choice) if last_char.get(choice) not in (None, " ") else "__space",
-                )
-                if tag is None or tag == "__done":
-                    break
-                if tag == "__space":
-                    value += " "
-                    last_char[choice] = " "
-                elif tag in chars:
-                    value += tag
-                    last_char[choice] = tag
-                else:
-                    break
-
+    return virtual_keyboard(text, password=password, initial=value)
 
 def make_gauge(title, text):
     con = _open_console()
