@@ -31,6 +31,7 @@ ROMS_DIR = os.environ.get("ROMM_SYNC_ROMS", "/storage/roms")
 CONSOLE = os.environ.get("ROMM_SYNC_CONSOLE", "/dev/console")
 KEYBOARD_FIRST = os.environ.get("ROMM_SYNC_KEYBOARD_FIRST", "") == "1"
 STATE_FILE = os.path.join(DATA_DIR, "installed.json")
+LOGIN_FILE = os.path.join(DATA_DIR, "login.json")
 TMP_DIR = os.path.join(DATA_DIR, "tmp")
 LOG_FILE = os.path.join(DATA_DIR, "romm-sync.log")
 
@@ -1276,12 +1277,45 @@ def remove_installed(state, rom_id):
 # --------------------------------------------------------------------------
 # Connection screen (URL, username, password — held in memory only, never saved)
 # --------------------------------------------------------------------------
+def load_login():
+    """Load remembered URL/username/password (written only after a successful
+    connection). Returns (url, username, password)."""
+    try:
+        with open(LOGIN_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            return (str(d.get("url") or ""), str(d.get("username") or ""), str(d.get("password") or ""))
+    except Exception:
+        pass
+    return ("", "", "")
+
+
+def save_login(url, username, password):
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        tmp = LOGIN_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"url": url, "username": username, "password": password}, f)
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, LOGIN_FILE)
+    except Exception as e:
+        log(f"save login failed: {e}")
+
+
+def clear_login():
+    try:
+        os.remove(LOGIN_FILE)
+    except OSError:
+        pass
+
+
 def connection_screen():
     """Show the connect menu until a successful login or Exit. Returns a
     RomMClient or None."""
-    url = ""
-    username = ""
-    password = ""
+    url, username, password = load_login()
 
     while True:
         shown_url = url or "(not set)"
@@ -1292,18 +1326,24 @@ def connection_screen():
             f"URL      : {shown_url}\n"
             f"Username : {shown_user}\n"
             f"Password : {shown_pass}\n\n"
-            "Nothing is saved to the SD card."
+            "Details are remembered after a successful connection."
         )
         items = [
             ("url", "Set server URL"),
             ("user", "Set username"),
             ("pass", "Set password"),
+            ("clear", "Clear login details"),
             ("connect", "Connect"),
             ("exit", "Exit"),
         ]
-        choice = menu(APP_NAME, text, items, menu_height=5)
+        choice = menu(APP_NAME, text, items, menu_height=6)
         if choice is None or choice == "exit":
             return None
+        if choice == "clear":
+            clear_login()
+            url, username, password = "", "", ""
+            msgbox(APP_NAME, "Saved login details cleared.")
+            continue
         if choice == "url":
             new = prompt_text(APP_NAME, "RomM server URL\n(e.g. http://192.168.1.50:8080 or https://romm.example.com)")
             if new is not None:
@@ -1339,6 +1379,7 @@ def connection_screen():
                     f"Connecting to\n{url} ...",
                     lambda: client.get_json("/api/collections", {"_": str(int(time.time()))}),
                 )
+                save_login(url, username, password)
                 return client
             except AuthError:
                 errbox(APP_NAME, "Login failed.\n\nCheck the URL, username and password.")

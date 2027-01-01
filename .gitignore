@@ -3,6 +3,7 @@ __pycache__/
 *.part
 *.log
 config.json
+login.json
 installed.json
 tmp/
 .DS_Store

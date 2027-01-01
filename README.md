@@ -28,10 +28,13 @@ handheld, tick the games you want, and it downloads only those within free space
 
 ## Security / credentials
 
-- **Nothing is stored on the SD card.** URL, username and password are entered on the
-  connection screen at every launch and exist only in the running Python process (HTTP
-  Basic auth). There is no hard-coded URL and no config file; credentials are never
-  logged or passed on the command line.
+- **Remembered login:** URL, username and password are saved in
+  `gamedata/romm-sync/login.json` (on the GAMES partition) only after a successful
+  connection, so the connection screen is pre-filled next launch. There is no hard-coded
+  URL. Use **Clear login details** on the connection screen to delete the file and reset
+  the fields. Note this file is plain text on the SD card; choose Clear if that matters.
+- Credentials are sent as HTTP Basic auth, never logged, and never passed on the command
+  line. `login.json` is in `.gitignore`.
 - The tool keeps an `installed.json` with the games it installed (names, files, sizes) so
   it can show "installed" and clean them up.
 - If HTTPS certificate verification fails (e.g. a LAN instance with a self-signed cert),
@@ -89,7 +92,8 @@ All app files and state live on the GAMES partition so AmberELEC updates do not 
    the on-screen grid keyboard: D-pad = move, A/Enter = select key, B/Esc = cancel;
    SHIFT = capitals for the next letter, SYM = symbols page, SPACE/DEL/OK keys; the top
    row has `http://` and `https://` shortcuts), then
-   choose **Connect**. A progress bar runs while connecting; nothing is saved to the card.
+   choose **Connect**. A progress bar runs while connecting; the details are remembered
+   after success and can be wiped with **Clear login details**.
 3. Pick **★ Favourites** or a collection.
 5. On the checklist, game names show `[system]`, size (if not installed) and `(installed)`.
    Tick/untick games; X toggles. If the selection exceeds free space, the tool asks you to
@@ -115,6 +119,7 @@ GAMES (/storage/roms)
     ├── romm-sync.png         Tools entry image (640x480)
     ├── romm-sync-thumb.png   Tools entry thumbnail (204x204)
     ├── installed.json        games installed by this tool
+    ├── login.json            remembered URL/username/password (created on successful connect)
     ├── tmp/                  download staging (cleaned per game)
     └── romm-sync.log
 
@@ -134,7 +139,8 @@ STORAGE (/storage)
   `dialog` draws menus/checklists/gauges on `/dev/console` (dialog's result arrives on stderr,
   which Python reads back).
 - `connection_screen()` is the main menu: Set server URL / Set username / Set password /
-  Connect / Exit, showing the current values. All three values are in RAM only.
+  Clear login details / Connect / Exit, showing the current values. A successful Connect
+  saves them to `login.json`; Clear deletes that file and empties the fields.
 - `virtual_keyboard()` draws a compact grid keyboard directly on `/dev/console` with ANSI
   escapes, reads raw keys (including arrow escape sequences from `gptokeyb`), and handles
   navigation, SHIFT/SYM pages, SPACE/DEL/OK/ESC and direct printable-character input.
