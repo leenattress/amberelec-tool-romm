@@ -28,19 +28,18 @@ handheld, tick the games you want, and it downloads only those within free space
 
 ## Security / credentials
 
-- **Nothing secret is stored on the SD card.** Username and password are asked at every
-  launch and exist only in the running Python process (HTTP Basic auth). They are never
-  logged, written to config, or passed on the command line.
-- The only persisted config is the RomM server URL (`config.json` in the app data folder).
+- **Nothing is stored on the SD card.** URL, username and password are entered on the
+  connection screen at every launch and exist only in the running Python process (HTTP
+  Basic auth). There is no hard-coded URL and no config file; credentials are never
+  logged or passed on the command line.
 - The tool keeps an `installed.json` with the games it installed (names, files, sizes) so
   it can show "installed" and clean them up.
 - If HTTPS certificate verification fails (e.g. a LAN instance with a self-signed cert),
   the request retries once without verification. Prefer a proper certificate where possible.
 
-Because AmberELEC has no on-screen keyboard helper, the first run asks for the URL and
-credentials with a `dialog` on-screen character picker (or you can choose "Type with USB
-keyboard" if one is attached). To pre-seed the URL, write it to
-`/storage/roms/gamedata/romm-sync/config.json` as `{"url": "http://your-server:port"}`.
+Because AmberELEC has no on-screen keyboard helper, the connection screen and its URL /
+username / password fields use a `dialog` on-screen character picker (or choose "Type with
+USB keyboard" if one is attached).
 
 ## Requirements
 
@@ -85,10 +84,11 @@ All app files and state live on the GAMES partition so AmberELEC updates do not 
 ## Usage
 
 1. Boot the handheld, connect Wi-Fi, open **Tools → RomM Library Sync**.
-2. Enter the RomM URL (first run only; saved).
-3. Enter username and password with the on-screen picker (D-pad to move, A = select,
-   B = back; X = space, Y = tab, L1/R1 = page up/down). Nothing is saved.
-4. Pick **★ Favourites** or a collection.
+2. On the connection menu set **server URL**, **username** and **password** (each with
+   the on-screen picker: D-pad to move, A = select, B = back; X = space, Y = tab,
+   L1/R1 = page up/down), then choose **Connect**. A progress bar runs while connecting;
+   nothing is saved to the card.
+3. Pick **★ Favourites** or a collection.
 5. On the checklist, game names show `[system]`, size (if not installed) and `(installed)`.
    Tick/untick games; X toggles. If the selection exceeds free space, the tool asks you to
    uncheck some.
@@ -110,7 +110,6 @@ GAMES (/storage/roms)
     ├── romm-sync.gptk        controller -> keyboard mapping for gptokeyb
     ├── romm-sync.png         Tools entry image (640x480)
     ├── romm-sync-thumb.png   Tools entry thumbnail (204x204)
-    ├── config.json           {"url": "..."}          created on first run
     ├── installed.json        games installed by this tool
     ├── tmp/                  download staging (cleaned per game)
     └── romm-sync.log
@@ -130,10 +129,15 @@ STORAGE (/storage)
   of AmberELEC's own `SetTime.sh`: `gptokeyb` maps controller buttons to keys while
   `dialog` draws menus/checklists/gauges on `/dev/console` (dialog's result arrives on stderr,
   which Python reads back).
+- `connection_screen()` is the main menu: Set server URL / Set username / Set password /
+  Connect / Exit, showing the current values. All three values are in RAM only.
 - `prompt_text()` implements an on-screen character picker in `dialog --menu`: choose a
   character class (lowercase/uppercase/digits/symbols), then pick characters; Done attaches
   the string. A "Type with USB keyboard" item offers `dialog --inputbox/--passwordbox` for
   keyboards (OTG).
+- `run_with_progress()` runs network work in a worker thread while a pulsing `dialog --gauge`
+  keeps the UI alive (connect, loading collections, loading a collection, install/artwork);
+  downloads use a real percentage gauge, with up to 3 attempts on transient errors.
 
 ### RomM API usage
 
@@ -173,6 +177,11 @@ state persistence and mirror removal:
 ```bash
 python3 tests/test_romm_sync.py
 ```
+
+For desktop testing, `ROMM_SYNC_CONSOLE=/dev/tty` makes the UI use the current terminal,
+`ROMM_SYNC_KEYBOARD_FIRST=1` replaces the character picker with normal text/password input
+boxes, and `ROMM_SYNC_DATA` / `ROMM_SYNC_ROMS` redirect state and ROMs to a test folder.
+`dialog` must be installed on the host.
 
 ## Known limitations / status
 

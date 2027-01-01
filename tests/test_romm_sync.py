@@ -34,7 +34,7 @@ ROMS = [
         "fs_name_no_ext": "Advance Test (USA)", "fs_extension": ".gba",
         "platform_slug": "gba", "platform_fs_slug": "gba",
         "platform_display_name": "Game Boy Advance", "fs_size_bytes": 1024 * 300,
-        "summary": "A test game", "path_cover_large": "/assets/romm/resources/cover.png",
+        "summary": "A test game", "path_cover_large": "/assets/romm/resources/cover.png?ts=2026-12-07 11:48:52",
         "missing_from_fs": False, "has_file_on_disk": True,
         "files": [{"id": 1, "file_name": "Advance Test (USA).gba", "file_size_bytes": 1024 * 300}],
         "metadatum": {

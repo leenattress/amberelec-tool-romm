@@ -15,6 +15,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -26,8 +27,8 @@ from xml.sax.saxutils import escape as xml_escape
 APP_NAME = "RomM Library Sync"
 DATA_DIR = os.environ.get("ROMM_SYNC_DATA", "/storage/roms/gamedata/romm-sync")
 ROMS_DIR = os.environ.get("ROMM_SYNC_ROMS", "/storage/roms")
-CONSOLE = "/dev/console"
-CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
+CONSOLE = os.environ.get("ROMM_SYNC_CONSOLE", "/dev/console")
+KEYBOARD_FIRST = os.environ.get("ROMM_SYNC_KEYBOARD_FIRST", "") == "1"
 STATE_FILE = os.path.join(DATA_DIR, "installed.json")
 TMP_DIR = os.path.join(DATA_DIR, "tmp")
 LOG_FILE = os.path.join(DATA_DIR, "romm-sync.log")
@@ -305,6 +306,13 @@ def prompt_text(title, text, password=False, initial=""):
     """Prompt for a string. Uses an on-screen character picker (controller only),
     with an option to use a USB keyboard if one is attached. Returns str or None."""
     value = initial or ""
+    if KEYBOARD_FIRST:
+        while True:
+            new = _keyboard_prompt(title, text, password, value)
+            if new is None:
+                return None
+            if new.strip() or not password:
+                return new
     last_char = {"abc": "a", "ABC": "A", "123": "0", "sym": " "}
     while True:
         shown = "*" * len(value) if password else value
@@ -397,6 +405,43 @@ def gauge_close(p, con):
         con.close()
     except Exception:
         pass
+
+
+def run_with_progress(title, text, fn):
+    """Run fn() in a worker thread while showing a pulsing gauge, then return
+    its result (or re-raise its exception)."""
+    box = {}
+
+    def worker():
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # noqa: BLE001 - re-raised in caller thread
+            box["error"] = e
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    p, con = make_gauge(title, text)
+    try:
+        pct = 5
+        direction = 1
+        last = 0.0
+        while t.is_alive():
+            now = time.monotonic()
+            if now - last >= 0.15:
+                gauge_update(p, pct)
+                pct += direction * 5
+                if pct >= 90:
+                    direction = -1
+                elif pct <= 5:
+                    direction = 1
+                last = now
+            time.sleep(0.05)
+        gauge_update(p, 100)
+    finally:
+        gauge_close(p, con)
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
 
 
 def fmt_size(n):
@@ -828,6 +873,8 @@ def download_artwork(client, rom, sysdir, fs_name):
     src = rom.get("path_cover_large") or rom.get("path_cover_small") or rom.get("url_cover")
     if not src:
         return None
+    # RomM cover URLs can contain spaces in the ?ts= query (e.g. "2026-12-07 11:48:52").
+    src = urllib.parse.quote(src, safe="/:?&=%+~#;,@!$'()*[]-._")
     try:
         resp = client.open_stream(src)
         with resp:
@@ -894,105 +941,129 @@ def download_and_install(client, rom, sys_name, state, progress_title):
     path = f"/api/roms/{rom_id}/content/{content_name}"
 
     p, con = make_gauge(APP_NAME, progress_title)
-    try:
-        expected = rom_size(rom)
-        resp = client.open_stream(path)
-        with resp:
-            clen = resp.headers.get("Content-Length")
-            if clen and clen.isdigit():
-                expected = max(expected, int(clen))
-            got = 0
-            last_pct = -1
-            with open(tmp_path, "wb") as out:
-                while True:
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    got += len(chunk)
-                    # guard against overfilling the card
-                    if got % (1024 * 1024) < 65536:
-                        if free_bytes(sysdir) < 4 * 1024 * 1024:
-                            raise ApiError("Card is full")
-                    if expected > 0:
-                        pct = min(99, int(got * 100 / expected))
-                        if pct != last_pct:
-                            gauge_update(p, pct)
-                            last_pct = pct
-                    else:
-                        # unknown size: animate with a moving pattern capped at 95
-                        pct = min(95, int((got % (32 * 1024 * 1024)) * 100 / (32 * 1024 * 1024)))
-                        if pct != last_pct:
-                            gauge_update(p, pct)
-                            last_pct = pct
-        gauge_update(p, 100)
-    except Exception:
+    last_err = None
+    expected = rom_size(rom)
+    for attempt in range(3):
+        try:
+            if attempt:
+                gauge_update(p, 0)
+                time.sleep(1.5)
+            resp = client.open_stream(path)
+            with resp:
+                clen = resp.headers.get("Content-Length")
+                if clen and clen.isdigit():
+                    expected = max(expected, int(clen))
+                got = 0
+                last_pct = -1
+                with open(tmp_path, "wb") as out:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        got += len(chunk)
+                        # guard against overfilling the card
+                        if got % (1024 * 1024) < 65536:
+                            if free_bytes(sysdir) < 4 * 1024 * 1024:
+                                raise ApiError("Card is full")
+                        if expected > 0:
+                            pct = min(99, int(got * 100 / expected))
+                            if pct != last_pct:
+                                gauge_update(p, pct)
+                                last_pct = pct
+                        else:
+                            # unknown size: animate with a moving pattern capped at 95
+                            pct = min(95, int((got % (32 * 1024 * 1024)) * 100 / (32 * 1024 * 1024)))
+                            if pct != last_pct:
+                                gauge_update(p, pct)
+                                last_pct = pct
+            gauge_update(p, 100)
+            last_err = None
+            break
+        except Exception as e:
+            last_err = e
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            if isinstance(e, AuthError):
+                break
+            log(f"download attempt {attempt + 1} failed rom {rom_id}: {e}")
+    if last_err is not None:
         gauge_close(p, con)
         try:
             os.remove(tmp_path)
         except OSError:
             pass
-        raise
+        raise last_err
     gauge_close(p, con)
 
-    if not os.path.exists(tmp_path) or os.path.getsize(tmp_path) == 0:
-        raise ApiError("Empty download")
+    def finish():
+        if not os.path.exists(tmp_path) or os.path.getsize(tmp_path) == 0:
+            raise ApiError("Empty download")
 
-    # Was it a zip (multi-file game)?
-    is_zip = False
-    try:
-        with open(tmp_path, "rb") as f:
-            head = f.read(4)
-        is_zip = head[:2] == b"PK"
-    except Exception:
-        pass
+        # Was it a zip (multi-file game)?
+        is_zip = False
+        try:
+            with open(tmp_path, "rb") as f:
+                head = f.read(4)
+            is_zip = head[:2] == b"PK"
+        except Exception:
+            pass
 
-    files_rel = []
-    if is_zip:
-        extracted = []
-        with zipfile.ZipFile(tmp_path) as zf:
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                name = info.filename.replace("\\", "/")
-                if name.startswith("/") or ".." in name.split("/"):
-                    continue
-                dest = os.path.join(sysdir, name)
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                with zf.open(info) as src_f, open(dest, "wb") as dst_f:
-                    shutil.copyfileobj(src_f, dst_f)
-                extracted.append(name)
-        os.remove(tmp_path)
-        extracted = _flatten_single_dir(sysdir, extracted)
-        files_rel = extracted
-    else:
-        bname = os.path.basename(fs_name) or f"rom-{rom_id}"
-        dest = os.path.join(sysdir, bname)
-        if os.path.exists(dest):
-            os.remove(dest)
-        shutil.move(tmp_path, dest)
-        files_rel = [bname]
-
-    # Pick a sensible primary path for EmulationStation/gamelist.xml.
-    primary = None
-    ext_pref = (".cue", ".m3u", ".gdi", ".chd", ".scummvm", ".iso", ".ecwolf", ".doom")
-    for rel in files_rel:
-        if rel.lower().endswith(ext_pref):
-            primary = rel
-            break
-    if primary is None:
-        if os.path.exists(os.path.join(sysdir, os.path.basename(fs_name))):
-            primary = os.path.basename(fs_name)
-        elif files_rel:
-            primary = files_rel[0]
+        files_rel = []
+        if is_zip:
+            extracted = []
+            with zipfile.ZipFile(tmp_path) as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    name = info.filename.replace("\\", "/")
+                    if name.startswith("/") or ".." in name.split("/"):
+                        continue
+                    dest = os.path.join(sysdir, name)
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    with zf.open(info) as src_f, open(dest, "wb") as dst_f:
+                        shutil.copyfileobj(src_f, dst_f)
+                    extracted.append(name)
+            os.remove(tmp_path)
+            extracted = _flatten_single_dir(sysdir, extracted)
+            files_rel = extracted
         else:
-            primary = fs_name
+            bname = os.path.basename(fs_name) or f"rom-{rom_id}"
+            dest = os.path.join(sysdir, bname)
+            if os.path.exists(dest):
+                os.remove(dest)
+            shutil.move(tmp_path, dest)
+            files_rel = [bname]
 
-    image_rel = download_artwork(client, rom, sysdir, fs_name)
-    try:
-        update_gamelist(sysdir, primary, rom, image_rel)
-    except Exception as e:
-        log(f"gamelist update failed rom {rom_id}: {e}")
+        # Pick a sensible primary path for EmulationStation/gamelist.xml.
+        primary = None
+        ext_pref = (".cue", ".m3u", ".gdi", ".chd", ".scummvm", ".iso", ".ecwolf", ".doom")
+        for rel in files_rel:
+            if rel.lower().endswith(ext_pref):
+                primary = rel
+                break
+        if primary is None:
+            if os.path.exists(os.path.join(sysdir, os.path.basename(fs_name))):
+                primary = os.path.basename(fs_name)
+            elif files_rel:
+                primary = files_rel[0]
+            else:
+                primary = fs_name
+
+        image_rel = download_artwork(client, rom, sysdir, fs_name)
+        try:
+            update_gamelist(sysdir, primary, rom, image_rel)
+        except Exception as e:
+            log(f"gamelist update failed rom {rom_id}: {e}")
+        return files_rel, primary, image_rel
+
+    files_rel, primary, image_rel = run_with_progress(
+        APP_NAME,
+        f"Installing / fetching artwork:\n{rom_display_name(rom)}",
+        finish,
+    )
 
     state["roms"][str(rom_id)] = {
         "system": sys_name,
@@ -1038,52 +1109,76 @@ def remove_installed(state, rom_id):
 
 
 # --------------------------------------------------------------------------
-# Config (URL only; never credentials)
+# Connection screen (URL, username, password — held in memory only, never saved)
 # --------------------------------------------------------------------------
-def load_config():
-    url = os.environ.get("ROMM_SYNC_URL", "").strip()
-    if url:
-        return {"url": url}
-    try:
-        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-        if isinstance(cfg, dict) and cfg.get("url"):
-            # Drop any unexpected keys (e.g. old credential fields), keep URL only.
-            return {"url": cfg["url"]}
-    except Exception:
-        pass
-    return {}
+def connection_screen():
+    """Show the connect menu until a successful login or Exit. Returns a
+    RomMClient or None."""
+    url = ""
+    username = ""
+    password = ""
 
-
-def save_config(cfg):
-    os.makedirs(DATA_DIR, exist_ok=True)
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump({"url": cfg.get("url", "")}, f)
-
-
-# --------------------------------------------------------------------------
-# Main flow
-# --------------------------------------------------------------------------
-def login_loop(cfg):
     while True:
-        username = prompt_text(APP_NAME, "RomM username\n(not stored on the card)")
-        if username is None:
+        shown_url = url or "(not set)"
+        shown_user = username or "(not set)"
+        shown_pass = ("*" * min(len(password), 16)) if password else "(not set)"
+        text = (
+            "Connection settings\n\n"
+            f"URL      : {shown_url}\n"
+            f"Username : {shown_user}\n"
+            f"Password : {shown_pass}\n\n"
+            "Nothing is saved to the SD card."
+        )
+        items = [
+            ("url", "Set server URL"),
+            ("user", "Set username"),
+            ("pass", "Set password"),
+            ("connect", "Connect"),
+            ("exit", "Exit"),
+        ]
+        choice = menu(APP_NAME, text, items, menu_height=5)
+        if choice is None or choice == "exit":
             return None
-        username = username.strip()
-        if not username:
+        if choice == "url":
+            new = prompt_text(APP_NAME, "RomM server URL\n(e.g. http://192.168.1.50:8080 or https://romm.example.com)")
+            if new is not None:
+                new = new.strip()
+                if new and not new.startswith(("http://", "https://")):
+                    new = "http://" + new
+                url = new.rstrip("/")
             continue
-        password = prompt_text(APP_NAME, "RomM password\n(not stored on the card)", password=True)
-        if password is None:
-            return None
-        client = RomMClient(cfg["url"], username, password)
-        try:
-            client.get_json("/api/collections", {"_": str(int(time.time()))})
-            return client
-        except AuthError:
-            errbox(APP_NAME, "Login failed.\n\nCheck your username and password.")
-        except ApiError as e:
-            if not yesno(APP_NAME, f"{e}\n\nServer: {cfg['url']}\n\nRetry?", default_no=False):
-                return None
+        if choice == "user":
+            new = prompt_text(APP_NAME, "RomM username")
+            if new is not None:
+                username = new.strip()
+            continue
+        if choice == "pass":
+            new = prompt_text(APP_NAME, "RomM password", password=True)
+            if new is not None:
+                password = new
+            continue
+        if choice == "connect":
+            if not url:
+                errbox(APP_NAME, "Set the server URL first.")
+                continue
+            if not username:
+                errbox(APP_NAME, "Set the username first.")
+                continue
+            if not password:
+                errbox(APP_NAME, "Set the password first.")
+                continue
+            client = RomMClient(url, username, password)
+            try:
+                run_with_progress(
+                    APP_NAME,
+                    f"Connecting to\n{url} ...",
+                    lambda: client.get_json("/api/collections", {"_": str(int(time.time()))}),
+                )
+                return client
+            except AuthError:
+                errbox(APP_NAME, "Login failed.\n\nCheck the URL, username and password.")
+            except ApiError as e:
+                errbox(APP_NAME, f"Connection failed:\n{e}\n\nServer: {url}")
 
 
 def main():
@@ -1099,26 +1194,15 @@ def main():
         errbox(APP_NAME, f"Games folder not found:\n{ROMS_DIR}")
         return 1
 
-    cfg = load_config()
-    while not cfg.get("url"):
-        url = prompt_text(APP_NAME, "RomM server address\n(e.g. http://192.168.1.50 or https://romm.example.com)")
-        if url is None:
-            return 0
-        url = url.strip()
-        if not url:
-            continue
-        if not url.startswith(("http://", "https://")):
-            url = "http://" + url
-        cfg["url"] = url.rstrip("/")
-        save_config(cfg)
-
-    client = login_loop(cfg)
+    client = connection_screen()
     if client is None:
         return 0
 
     # Collection picker
     try:
-        entries = list_collections(client)
+        entries = run_with_progress(
+            APP_NAME, "Loading collections...", lambda: list_collections(client)
+        )
     except ApiError as e:
         errbox(APP_NAME, str(e))
         return 1
@@ -1136,7 +1220,11 @@ def main():
     entry = entries[int(tag[1:])]
 
     try:
-        roms = fetch_roms(client, entry)
+        roms = run_with_progress(
+            APP_NAME,
+            f"Loading '{entry['label']}'...",
+            lambda: fetch_roms(client, entry),
+        )
     except ApiError as e:
         errbox(APP_NAME, f"Could not load collection:\n{e}")
         return 1
