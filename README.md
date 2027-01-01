@@ -96,7 +96,9 @@ All app files and state live on the GAMES partition so AmberELEC updates do not 
    uncheck some.
 6. If you unchecked games that this tool previously installed from the same collection,
    you're asked whether to remove them from the card (default No).
-7. Confirm; downloads show a progress gauge per game, then a summary.
+7. Confirm; downloads show a progress gauge per game, then a summary, and you're
+   returned to the collection list to choose another one. The app only exits via
+   **Exit** (or closing/cancelling at the connection screen).
 
 Log: `/storage/roms/gamedata/romm-sync/romm-sync.log` (never contains credentials).
 

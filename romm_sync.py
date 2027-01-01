@@ -1346,44 +1346,9 @@ def connection_screen():
                 errbox(APP_NAME, f"Connection failed:\n{e}\n\nServer: {url}")
 
 
-def main():
-    os.makedirs(DATA_DIR, exist_ok=True)
-    os.makedirs(TMP_DIR, exist_ok=True)
-    try:
-        os.chmod(TMP_DIR, 0o700)
-    except OSError:
-        pass
-    log("launch")
-
-    if not os.path.isdir(ROMS_DIR):
-        errbox(APP_NAME, f"Games folder not found:\n{ROMS_DIR}")
-        return 1
-
-    client = connection_screen()
-    if client is None:
-        return 0
-
-    # Collection picker
-    try:
-        entries = run_with_progress(
-            APP_NAME, "Loading collections...", lambda: list_collections(client)
-        )
-    except ApiError as e:
-        errbox(APP_NAME, str(e))
-        return 1
-    if not entries:
-        errbox(APP_NAME, "No collections found in RomM.")
-        return 0
-
-    items = []
-    for i, e in enumerate(entries):
-        count = f" ({e['count']})" if e.get("count") is not None else ""
-        items.append((f"m{i}", e["label"] + count))
-    tag = menu(APP_NAME, "Pick a collection to sync to the handheld:", items, menu_height=10)
-    if tag is None or not tag.startswith("m"):
-        return 0
-    entry = entries[int(tag[1:])]
-
+def sync_selected(client, entry):
+    """Run the whole sync flow for one chosen collection. Returns when done or
+    when the user backs out, so the caller can show the collection list again."""
     try:
         roms = run_with_progress(
             APP_NAME,
@@ -1392,7 +1357,7 @@ def main():
         )
     except ApiError as e:
         errbox(APP_NAME, f"Could not load collection:\n{e}")
-        return 1
+        return
 
     state = load_state()
 
@@ -1416,7 +1381,7 @@ def main():
         if skipped_missing:
             msg += f"\nSkipped {skipped_missing} game(s) with no file on the RomM server."
         errbox(APP_NAME, msg)
-        return 0
+        return
 
     supported.sort(key=lambda t: (t[1], rom_display_name(t[0]).lower()))
 
@@ -1472,7 +1437,7 @@ def main():
         )
         tags = checklist(APP_NAME, text, items, menu_height=10)
         if tags is None:
-            return 0
+            return
         selected = set(tags)
         need = 0
         for r, sysname in supported:
@@ -1522,13 +1487,13 @@ def main():
         if skipped_missing:
             extra.append(f"{skipped_missing} skipped (no file on server)")
         msgbox(APP_NAME, "Card is already up to date for this collection." + ("\n\n" + "; ".join(extra) if extra else ""))
-        return 0
+        return
 
     summary = f"Download {len(to_install)} game(s) ({fmt_size(need)})"
     if mirror:
         summary += f"\nRemove {len(removable)} unselected game(s)"
     if not yesno(APP_NAME, summary + "\n\nContinue?", default_no=False):
-        return 0
+        return
 
     ok = 0
     failed = []
@@ -1568,7 +1533,57 @@ def main():
         if len(failed) > 6:
             msg += f"\n...and {len(failed) - 6} more (see romm-sync.log)"
     msgbox(APP_NAME, msg)
-    return 0
+    return
+
+
+
+def main():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(TMP_DIR, exist_ok=True)
+    try:
+        os.chmod(TMP_DIR, 0o700)
+    except OSError:
+        pass
+    log("launch")
+
+    if not os.path.isdir(ROMS_DIR):
+        errbox(APP_NAME, f"Games folder not found:\n{ROMS_DIR}")
+        return 1
+
+    while True:
+        client = connection_screen()
+        if client is None:
+            return 0
+
+        try:
+            entries = run_with_progress(
+                APP_NAME, "Loading collections...", lambda: list_collections(client)
+            )
+        except ApiError as e:
+            errbox(APP_NAME, str(e))
+            continue
+        if not entries:
+            errbox(APP_NAME, "No collections found in RomM.")
+            continue
+
+        while True:
+            items = []
+            for i, e in enumerate(entries):
+                count = f" ({e['count']})" if e.get("count") is not None else ""
+                items.append((f"m{i}", e["label"] + count))
+            items.append(("exit", "Exit"))
+            tag = menu(
+                APP_NAME,
+                "Pick a collection to sync to the handheld:",
+                items,
+                menu_height=10,
+            )
+            if tag == "exit":
+                return 0
+            if tag is None or not tag.startswith("m"):
+                break  # back to the connection screen
+            entry = entries[int(tag[1:])]
+            sync_selected(client, entry)
 
 
 if __name__ == "__main__":
