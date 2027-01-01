@@ -1,7 +1,7 @@
 # RomM Library Sync for AmberELEC
 
 A small **Tools** menu app for [AmberELEC](https://amberelec.org) handhelds (built for the
-Anbernic RG351P, should work on other AmberELEC devices) that pulls a chosen
+Anbernic RG351M, should work on other AmberELEC devices) that pulls a chosen
 [RomM](https://romm.app) collection onto the SD card and removes it again when you're done.
 
 It is meant for small cards: you pick **one collection** (or **★ Favourites**) on the
