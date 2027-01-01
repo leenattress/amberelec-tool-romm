@@ -45,6 +45,31 @@ open a small full-screen grid keyboard drawn on the console: move with the D-pad
 select with A/Enter, B/Esc cancels, and SHIFT / SYM pages cover capitals, digits and
 symbols. A real keyboard can also type directly.
 
+## Screenshots
+
+Running on an RG351M (in the order the photos were taken):
+
+1. **Tools → RomM Library Sync** in the EmulationStation Tools list.
+   <img src="docs/screenshots/01-tools-menu.jpg" width="480" alt="Tools menu with RomM Library Sync selected">
+
+2. **Connection menu** — URL, username, password, Clear login details, Connect, Exit.
+   <img src="docs/screenshots/02-connection-menu.jpg" width="480" alt="Connection settings menu">
+
+3. **On-screen grid keyboard** — D-pad moves, Enter selects, with an `http://` / `https://` row and SHIFT/SYM pages.
+   <img src="docs/screenshots/03-on-screen-keyboard.jpg" width="480" alt="On-screen grid keyboard">
+
+4. **Collection picker** — Favourites, normal, smart and virtual collections.
+   <img src="docs/screenshots/04-collection-list.jpg" width="480" alt="Collection list">
+
+5. **Game checklist** — installed markers, sizes, free space and space guard.
+   <img src="docs/screenshots/05-game-checklist.jpg" width="480" alt="Game checklist">
+
+6. **Installing** — extraction and artwork fetch progress.
+   <img src="docs/screenshots/06-installing-artwork.jpg" width="480" alt="Installing and fetching artwork">
+
+7. **Sync complete** — summary, then back to the collection list.
+   <img src="docs/screenshots/07-sync-complete.jpg" width="480" alt="Sync complete summary">
+
 ## Requirements
 
 - AmberELEC on the handheld (developed against the 20230203 RG351P image).
