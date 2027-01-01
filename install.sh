@@ -81,4 +81,4 @@ elif [ ! -f "$CS" ]; then
 fi
 
 echo "Done. Insert the card into slot 1 of the handheld, boot, then open Tools -> RomM Library Sync."
-echo "Nothing secret is stored: the URL is saved on first run; username/password are asked every launch."
+echo "Login details are remembered after a successful connect; use Clear login details in the app to wipe them."
